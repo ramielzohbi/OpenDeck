@@ -89,6 +89,8 @@ export function mcpBuilder(deps: {
           '--viewport-size',
           '1500,900',
         ],
+        // Codex starts tool servers with a bare environment: without these the browser is not found, or stays off the desktop.
+        env: { PLAYWRIGHT_BROWSERS_PATH: '/ms-playwright', DISPLAY: ':99', PULSE_SERVER: 'unix:/tmp/pulse/native' },
       };
     if (agent.composioEnabled && deps.composio.enabled(agent) && (deps.composioAllowed?.(agent) ?? true)) {
       try {

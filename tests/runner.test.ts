@@ -168,6 +168,9 @@ describe('RunManager', () => {
     expect(profile).toMatch(/http_headers = \{ Authorization = "Bearer [^"]+", X-Deck-Run = "/);
     expect(profile).toContain('[mcp_servers.browser]');
     expect(profile).toContain('command = "playwright-mcp"');
+    // Codex does not pass its own environment on to tool servers.
+    expect(profile).toContain('PLAYWRIGHT_BROWSERS_PATH = "/ms-playwright"');
+    expect(profile).toContain('DISPLAY = ":99"');
     const persona = fs.readFileSync(h.computer.local(agent, '/home/agent/.codex/AGENTS.md'), 'utf8');
     expect(persona).toContain('Lead Finder');
     // The per-run profile is removed after the run.
