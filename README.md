@@ -186,7 +186,7 @@ MCP_HOST=0.0.0.0
 MCP_PORT=4911
 OPENDECK_DATA_DIR=/opt/opendeck/data
 CONTAINER_HOST_ALIAS=host.docker.internal
-OPENDECK_SECRET_KEY=$(openssl rand -hex 32)
+OPENDECK_SECRET_KEY=$(openssl rand -base64 32)
 EOF
 chmod 600 /etc/opendeck/env
 ```
