@@ -169,6 +169,16 @@ const skillName = z
 
 const MAX_UPLOAD = 200 * 1024 * 1024;
 
+function attachmentName(filename: string, used: Set<string>) {
+  const safe = path.posix.basename(filename).replace(/[^\w.\- ()]+/g, '_');
+  const base = !safe || safe === '.' || safe === '..' ? 'file' : safe;
+  const { name, ext } = path.posix.parse(base);
+  let candidate = base;
+  for (let n = 2; used.has(candidate); n++) candidate = `${name} (${n})${ext}`;
+  used.add(candidate);
+  return candidate;
+}
+
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 
 /** Serves bytes whole, or the part a Range header asks for (video players on phones need it). */
@@ -662,10 +672,11 @@ export function createApi(platform: Platform) {
     const attachments: Attachment[] = [];
     if (files.length) {
       await computer.ensureRunning(agent);
-      const folder = `${WORKSPACE}/inbox/${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`;
+      const folder = `${WORKSPACE}/inbox/${randomUUID()}`;
+      const used = new Set<string>();
       for (const file of files) {
         if (file.size > MAX_UPLOAD) throw new HttpError(400, `${file.name} is larger than 200 MB.`);
-        const safe = path.posix.basename(file.name).replace(/[^\w.\- ()]+/g, '_') || 'file';
+        const safe = attachmentName(file.name, used);
         const target = `${folder}/${safe}`;
         await computer.writeFile(agent, target, Buffer.from(await file.arrayBuffer()));
         attachments.push({ name: safe, path: target, size: file.size });
