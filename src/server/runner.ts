@@ -172,7 +172,7 @@ export class RunManager {
   recover(): { interrupted: Run[]; queued: Run[] } {
     const { store, log } = this.deps;
     const interrupted: Run[] = [];
-    for (const run of store.runs({ status: 'running', limit: 1000 })) {
+    for (const run of store.runsForRecovery('running')) {
       interrupted.push(run);
       this.finish(
         run,
@@ -181,8 +181,9 @@ export class RunManager {
       );
       log.warn({ component: 'runner', runId: run.id, agentId: run.agentId }, 'Run interrupted by restart');
     }
-    const queued = store.runs({ status: 'queued', limit: 1000 }).reverse();
-    for (const run of queued) {
+    const queued: Run[] = [];
+    for (const run of store.runsForRecovery('queued')) {
+      queued.push(run);
       const queue = this.queues.get(run.threadId) ?? [];
       queue.push(run.id);
       this.queues.set(run.threadId, queue);

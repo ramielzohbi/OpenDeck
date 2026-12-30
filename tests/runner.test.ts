@@ -157,6 +157,30 @@ describe('RunManager', () => {
     expect((await final(waiting.id)).status).toBe('succeeded');
   });
 
+  it('recovers more than 1,000 runs of each status in insertion order, even with tied timestamps', () => {
+    const { store, agent, thread } = setup();
+    const { runs } = h.platform;
+    // Keep the first recovered turn waiting while we inspect the rest of the queue.
+    runs.capacity = { start: () => new Promise<void>(() => {}), touch: () => {} };
+    const queued: string[] = [];
+    const running: string[] = [];
+    store.db.exec('BEGIN');
+    for (let i = 0; i < 1001; i++) {
+      const input = { agentId: agent.id, threadId: thread.id, trigger: 'user' as const, prompt: String(i) };
+      const stuck = store.createRun(input);
+      store.updateRun(stuck.id, { status: 'running' });
+      running.push(stuck.id);
+      queued.push(store.createRun(input).id);
+    }
+    store.db.exec('UPDATE runs SET created_at = 1; COMMIT');
+    const recovered = runs.recover();
+    expect(recovered.queued.map(r => r.id)).toEqual(queued);
+    expect(recovered.interrupted.map(r => r.id)).toEqual(running);
+    expect(store.getRun(running[0])?.status).toBe('interrupted');
+    expect(runs.activeRunIds()).toEqual([queued[0]]);
+    expect(runs.queued(agent.id)).toBe(1000);
+  });
+
   it('gives Codex a per-run profile with instructions and MCP servers, and the persona as AGENTS.md', async () => {
     const { send, final, agent, store } = setup();
     const run = send('SHOW_PROFILE');

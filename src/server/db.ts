@@ -858,6 +858,17 @@ export class Store {
     if (sets.length) this.run(`UPDATE runs SET ${sets.join(', ')} WHERE id = ?`, ...values, id);
     return this.getRun(id)!;
   }
+  /** Startup must visit every pending run in enqueue order, even when timestamps tie.
+   * Page by rowid because marking a run interrupted removes it from the next query. */
+  *runsForRecovery(status: 'running' | 'queued'): Generator<Run> {
+    let cursor = 0;
+    for (;;) {
+      const batch = this.all('SELECT rowid, * FROM runs WHERE status = ? AND rowid > ? ORDER BY rowid LIMIT 500', status, cursor);
+      if (!batch.length) return;
+      for (const row of batch) yield toRun(row);
+      cursor = Number(batch[batch.length - 1].rowid);
+    }
+  }
   runs(filter: { agentId?: string; status?: string; threadId?: string; workspaceId?: string | null; limit?: number } = {}): Run[] {
     const where: string[] = [];
     const params: unknown[] = [];
