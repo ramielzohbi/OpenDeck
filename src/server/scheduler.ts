@@ -4,7 +4,7 @@ import type { Bus } from './bus.ts';
 import type { Store } from './db.ts';
 import type { RunManager } from './runner.ts';
 import { schedulePrompt } from './prompt.ts';
-import type { Schedule } from '../shared/types.ts';
+import type { Run, Schedule } from '../shared/types.ts';
 
 export function validateCron(expression: string, timezone?: string | null): Date | null {
   const job = new Cron(expression, { paused: true, timezone: timezone || undefined });
@@ -41,7 +41,7 @@ export class Scheduler {
       const job = new Cron(
         schedule.cron,
         { timezone: schedule.timezone || undefined, protect: true, catch: true },
-        () => this.fire(schedule.id),
+        () => { this.fire(schedule.id); },
       );
       this.jobs.set(schedule.id, job);
       const updated = this.deps.store.updateSchedule(schedule.id, { nextRunAt: job.nextRun()?.getTime() ?? null });
@@ -56,17 +56,18 @@ export class Scheduler {
     this.jobs.delete(id);
   }
 
-  fire(id: string) {
+  fire(id: string): Run | null {
     const { store, runs, log, bus } = this.deps;
     const schedule = store.schedule(id);
-    if (!schedule || !schedule.enabled) return;
+    if (!schedule || !schedule.enabled) return null;
     const agent = store.agent(schedule.agentId);
-    if (!agent) return;
+    if (!agent) return null;
+    let run: Run;
     try {
       const thread =
         store.findThread(agent.id, 'schedule', schedule.id) ??
         store.createThread(agent.id, `⏱ ${schedule.name}`, 'schedule', schedule.id);
-      runs.enqueue({
+      run = runs.enqueue({
         agentId: agent.id,
         threadId: thread.id,
         prompt: schedulePrompt(schedule.name, schedule.prompt),
@@ -74,6 +75,12 @@ export class Scheduler {
         trigger: 'schedule',
         triggerRef: schedule.id,
       });
+    } catch (error) {
+      log.error({ component: 'scheduler', agentId: agent.id, scheduleId: schedule.id, err: error }, 'Schedule failed to start');
+      return null;
+    }
+    // The run exists even if recording the schedule time fails. Retrying would duplicate it.
+    try {
       const updated = store.updateSchedule(schedule.id, {
         lastRunAt: Date.now(),
         nextRunAt: this.jobs.get(schedule.id)?.nextRun()?.getTime() ?? null,
@@ -81,7 +88,8 @@ export class Scheduler {
       bus.emit({ type: 'schedule', schedule: updated });
       log.info({ component: 'scheduler', agentId: agent.id, scheduleId: schedule.id }, `Schedule fired: ${schedule.name}`);
     } catch (error) {
-      log.error({ component: 'scheduler', agentId: agent.id, scheduleId: schedule.id, err: error }, 'Schedule failed to start');
+      log.error({ component: 'scheduler', scheduleId: schedule.id, runId: run.id, err: error }, 'Could not update schedule after enqueue');
     }
+    return run;
   }
 }

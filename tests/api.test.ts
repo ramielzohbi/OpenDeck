@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { testApi as createApi } from './helpers/harness.ts';
 import { harness, until, type Harness } from './helpers/harness.ts';
 
@@ -92,12 +92,34 @@ describe('API', () => {
       await call('/api/schedules', { method: 'POST', body: JSON.stringify({ agentId: agent.id, name: 'Daily', cron: '0 9 * * *', prompt: 'Plan my day' }) })
     ).json();
     expect(schedule.nextRunAt).toBeGreaterThan(Date.now());
-    await call(`/api/schedules/${schedule.id}/run`, { method: 'POST' });
+    const result = await call(`/api/schedules/${schedule.id}/run`, { method: 'POST' });
     const runs = await until(() => {
       const list = h.platform.store.runs({ agentId: agent.id });
       return list[0]?.status === 'succeeded' ? list : null;
     });
     expect(runs[0].trigger).toBe('schedule');
+    expect(await result.json()).toMatchObject({ fired: true, runId: runs[0].id, threadId: runs[0].threadId });
+  });
+
+  it('does not report success for a disabled schedule or failed enqueue', async () => {
+    const { call } = setup();
+    const { store, runs } = h.platform;
+    const agent = store.createAgent({ name: 'Routine' });
+    const s = store.createSchedule({ agentId: agent.id, name: 'Daily', cron: '0 9 * * *', prompt: 'Plan', createdBy: 'owner' });
+    const fire = () => call(`/api/schedules/${s.id}/run`, { method: 'POST' });
+    const enqueue = vi.spyOn(runs, 'enqueue').mockImplementation(() => { throw new Error('forced failure'); });
+    store.updateSchedule(s.id, { enabled: false });
+    const disabled = await fire();
+    expect(disabled.status).toBe(409);
+    expect(await disabled.json()).toMatchObject({ fired: false, error: expect.stringMatching(/disabled/i) });
+    expect(enqueue).not.toHaveBeenCalled();
+    store.updateSchedule(s.id, { enabled: true });
+    const failure = await fire();
+    expect(failure.status).toBe(503);
+    expect(await failure.json()).toMatchObject({ fired: false, error: expect.stringMatching(/queue/i) });
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(store.schedule(s.id)?.lastRunAt).toBeNull();
+    expect(store.runs({ agentId: agent.id })).toHaveLength(0);
   });
 
   it('manages skills in the agent computer', async () => {

@@ -483,6 +483,17 @@ export function Skills({ agent }: { agent: Agent }) {
 // ---------------- Schedules ----------------
 export function Schedules({ agent }: { agent: Agent }) {
   const { data, error, reload } = useAsync(() => api<Schedule[]>(`/schedules?agentId=${agent.id}`), [agent.id]);
+  const [runError, setRunError] = useState<string>();
+  const runNow = async (schedule: Schedule) => {
+    setRunError(undefined);
+    try {
+      const result = await api<{ fired: boolean; threadId: string }>(`/schedules/${schedule.id}/run`, 'POST');
+      if (!result.fired) throw new Error('Could not queue the scheduled task.');
+      go(`/agent/${agent.id}/chat/${result.threadId}`);
+    } catch (e) {
+      setRunError(e instanceof Error ? e.message : String(e));
+    }
+  };
   const [form, setForm] = useState({ name: '', cron: '0 9 * * *', prompt: '', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   const [message, setMessage] = useState<string>();
   const create = async () => {
@@ -526,6 +537,7 @@ export function Schedules({ agent }: { agent: Agent }) {
         </div>
       </section>
       {error && <p className="error">{error}</p>}
+      {runError && <p className="error" role="alert">{runError}</p>}
       <table className="table schedules-table">
         <thead>
           <tr>
@@ -560,10 +572,7 @@ export function Schedules({ agent }: { agent: Agent }) {
                 />
               </td>
               <td className="actions">
-                <button className="small" title="Run now" onClick={async () => {
-                  await api(`/schedules/${s.id}/run`, 'POST');
-                  go(`/agent/${agent.id}/chat`);
-                }}>
+                <button className="small" disabled={!s.enabled} title={s.enabled ? 'Run now' : 'Enable this schedule to run it'} onClick={() => void runNow(s)}>
                   <Play size={12} />
                 </button>
                 <button

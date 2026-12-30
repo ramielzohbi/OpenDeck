@@ -1179,8 +1179,10 @@ export function createApi(platform: Platform) {
   app.post('/api/schedules/:id/run', (c) => {
     const schedule = store.schedule(c.req.param('id'));
     if (!schedule) throw new HttpError(404, 'Schedule not found.');
-    scheduler.fire(schedule.id);
-    return c.json({ fired: true });
+    if (!schedule.enabled) return c.json({ fired: false, error: 'This schedule is disabled. Enable it before running it.' }, 409);
+    const run = scheduler.fire(schedule.id);
+    if (!run) return c.json({ fired: false, error: 'Could not queue the scheduled task.' }, 503);
+    return c.json({ fired: true, runId: run.id, threadId: run.threadId });
   });
   app.delete('/api/schedules/:id', (c) => {
     scheduler.remove(c.req.param('id'));
