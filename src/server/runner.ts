@@ -317,6 +317,7 @@ export class RunManager {
         await this.capacity.start(agent, { wait: true, note: (message) => this.event(run, 'status', message), cancelled: () => active.cancelled });
       else await computer.ensureRunning(agent);
     } catch (error) {
+      if (active.cancelled) return this.finish(run, { status: 'cancelled', error: 'Cancelled.' }, 'Cancelled.');
       const text = `Could not start ${agent.name}'s computer: ${error instanceof Error ? error.message : String(error)}`;
       this.event(run, 'error', text);
       return this.finish(run, { status: 'failed', error: text }, text);
@@ -415,6 +416,8 @@ export class RunManager {
     ];
     this.event(run, 'status', resume ? 'Continuing the conversation' : 'Starting a new conversation session');
 
+    // Stop can arrive during profile preparation, before there is a process to kill.
+    if (active.cancelled) return this.finish(run, { status: 'cancelled', error: 'Cancelled.' }, 'Cancelled.');
     const child = computer.spawnRun(agent, run.id, argv, {
       CODEX_HOME,
       // Codex only checks for updates in interactive sessions; keep it quiet anyway.

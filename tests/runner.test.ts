@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { harness, until, type Harness } from './helpers/harness.ts';
 
 let h: Harness;
@@ -119,6 +119,42 @@ describe('RunManager', () => {
     await h.platform.runs.cancel(run.id);
     const done = await final(run.id);
     expect(done.status).toBe('cancelled');
+  });
+
+  it('does not spawn Codex if Stop arrives during the final profile write', async () => {
+    const { send, final } = setup();
+    const spawn = vi.spyOn(h.computer, 'spawnRun');
+    const write = h.computer.writeFile.bind(h.computer);
+    let resume!: () => void;
+    const pause = new Promise<void>((resolve) => { resume = resolve; });
+    let preparing = false;
+    h.computer.writeFile = async (...args) => {
+      if (args[1].endsWith('.config.toml')) {
+        preparing = true;
+        await pause;
+      }
+      return write(...args);
+    };
+    const run = send('review this');
+    await until(() => preparing);
+    await h.platform.runs.cancel(run.id);
+    resume();
+    expect((await final(run.id)).status).toBe('cancelled');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('records cancellation while waiting for capacity as cancelled', async () => {
+    const { send, final } = setup();
+    h.platform.runs.capacity = {
+      start: async (_, { cancelled }) => {
+        await until(() => cancelled?.());
+        throw new Error('Cancelled while waiting for a computer.');
+      },
+      touch: () => {},
+    };
+    const run = send('waiting');
+    await h.platform.runs.cancel(run.id);
+    expect((await final(run.id)).status).toBe('cancelled');
   });
 
   it('cancels a queued turn without running it', async () => {
