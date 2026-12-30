@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Activity, ChevronDown, FileText, Maximize2, Mic, MicOff, Paperclip, Plus, Send, Square, Trash2, Users, Volume2, VolumeX, X } from 'lucide-react';
@@ -243,6 +243,8 @@ export function Chat({ agent, threadId, onThread }: { agent: Agent; threadId?: s
   const [draft, setDraft] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
+  const submitting = useRef(false);
+  const selectedThread = useRef(threadId);
   const [error, setError] = useState<string>();
   const [traceRun, setTraceRun] = useState<string>();
   const [speak, setSpeak] = useState(false);
@@ -250,29 +252,43 @@ export function Chat({ agent, threadId, onThread }: { agent: Agent; threadId?: s
   const fileInput = useRef<HTMLInputElement>(null);
   const dictation = useDictation((t) => setDraft((d) => (d ? `${d} ${t}` : t)));
 
-  const loadThreads = useCallback(async () => {
-    const list = await api<Thread[]>(`/agents/${agent.id}/threads`);
-    setThreads(list);
+  const loadThreads = useCallback(async (signal?: AbortSignal) => {
+    const list = await api<Thread[]>(`/agents/${agent.id}/threads`, 'GET', undefined, signal);
+    if (!signal?.aborted) setThreads(list);
     return list;
   }, [agent.id]);
 
   useEffect(() => {
-    void loadThreads().then((list) => {
-      if (!threadId && list[0]) onThread(list[0].id);
+    const controller = new AbortController();
+    void loadThreads(controller.signal).then((list) => {
+      if (!controller.signal.aborted && !threadId && !submitting.current && list[0]) onThread(list[0].id);
+    }).catch((e) => {
+      if (!controller.signal.aborted) setError(e.message);
     });
+    return () => controller.abort();
   }, [loadThreads, threadId, onThread]);
 
-  const loadMessages = useCallback(async () => {
-    if (!threadId) return;
-    const d = await api<{ messages: Message[]; runs: Run[] }>(`/threads/${threadId}/messages`);
-    setMessages(d.messages);
-    setRuns(d.runs);
-  }, [threadId]);
-  useEffect(() => {
+  // Clear the previous conversation and its controls before painting the new selection.
+  useLayoutEffect(() => {
+    selectedThread.current = threadId;
     setMessages([]);
+    setRuns([]);
     setTraceRun(undefined);
-    void loadMessages().catch((e) => setError(e.message));
-  }, [loadMessages]);
+    setError(undefined);
+    if (!threadId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void api<{ messages: Message[]; runs: Run[] }>(`/threads/${threadId}/messages`, 'GET', undefined, signal)
+      .then((d) => {
+        if (signal.aborted) return;
+        setMessages(d.messages);
+        setRuns(d.runs);
+      })
+      .catch((e) => {
+        if (!signal.aborted) setError(e.message);
+      });
+    return () => controller.abort();
+  }, [threadId]);
 
   useBusEvents(
     (e) => {
@@ -301,27 +317,30 @@ export function Chat({ agent, threadId, onThread }: { agent: Agent; threadId?: s
   };
 
   const send = async () => {
-    if (!draft.trim() && !files.length) return;
+    if (submitting.current || (!draft.trim() && !files.length)) return;
+    submitting.current = true;
     let id = threadId;
-    if (!id) {
-      const t = await api<Thread>(`/agents/${agent.id}/threads`, 'POST', {});
-      id = t.id;
-      onThread(id);
-    }
     setSending(true);
     setError(undefined);
     try {
+      if (!id) {
+        const t = await api<Thread>(`/agents/${agent.id}/threads`, 'POST', {});
+        id = t.id;
+        if (!selectedThread.current) onThread(id);
+      }
       const form = new FormData();
       form.append('text', draft);
       for (const f of files) form.append('files', f);
       const sent = await api<Run | { teamId: string }>(`/threads/${id}/messages`, 'POST', form);
-      setDraft('');
-      setFiles([]);
-      if ('id' in sent) setTraceRun(sent.id);
+      setDraft((current) => current === draft ? '' : current);
+      setFiles((current) => current.filter(file => !files.includes(file)));
+      if ('id' in sent && selectedThread.current === id) setTraceRun(sent.id);
       void loadThreads();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (selectedThread.current === id || selectedThread.current === threadId)
+        setError(e instanceof Error ? e.message : String(e));
     } finally {
+      submitting.current = false;
       setSending(false);
     }
   };

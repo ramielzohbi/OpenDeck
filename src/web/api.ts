@@ -13,10 +13,11 @@ export function setApiWorkspace(id: string) {
   workspaceHeader = id;
 }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const isForm = body instanceof FormData;
   const response = await fetch(`/api${path}`, {
     method,
+    signal,
     headers: {
       ...(method === 'GET' ? {} : { 'X-AgentDeck': '1' }),
       ...(workspaceHeader ? { 'X-Workspace': workspaceHeader } : {}),
